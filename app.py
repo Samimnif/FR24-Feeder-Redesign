@@ -14,9 +14,10 @@ import threading
 from datetime import datetime, timedelta
 from io import StringIO
 import aircraft_lookup
+import logbook
 
 # SQLite database setup
-DATABASE = 'db/plane_history.db'
+DATABASE = logbook.DATABASE
 
 
 def create_table():
@@ -107,6 +108,7 @@ flightData = {}
 
 # Aircraft info lives in db/aircraft.db (built from the CSVs on first run)
 create_table()
+logbook.init_db()
 aircraft_lookup.build()
 csv3_data = aircraft_lookup.load_countries()
 
@@ -129,6 +131,10 @@ _pending_missing = []
 
 app = Flask(__name__)
 url = os.environ.get('FEEDER_URL', 'http://fr-pi24.local:8754/flights.json')
+POLL_SECONDS = int(os.environ.get('POLL_SECONDS', '10'))
+
+book = logbook.Logbook()
+live = logbook.LiveState(POLL_SECONDS)
 
 # Initialize the BackgroundScheduler
 scheduler = BackgroundScheduler()
@@ -136,18 +142,24 @@ scheduler = BackgroundScheduler()
 
 def get_data_and_save():
     global flightData
-    flightData = get_data()
-    # Save the data to the database
-    # plane_data = json.loads(flightData)
-
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = datetime.now()
+    data = get_data()
+    if data is None:  # feeder unreachable: keep showing the last data, record nothing
+        return
+    flightData = data
+    timestamp = now.strftime(logbook.TS_FMT)  # history is kept per minute
     save_to_database(timestamp, flightData)
+    live.update(flightData, now)
+    try:
+        events = book.observe(timestamp, flightData)
+        book.check_alerts(flightData, events)
+    except Exception as e:
+        print(f"Logbook update failed: {e}")
     flush_suggestions()
 
 
-# Schedule the get_data_and_save function to run every 10 seconds
-scheduler.add_job(get_data_and_save, 'interval', seconds=30, max_instances=1, coalesce=True)
-scheduler.start()
+scheduler.add_job(get_data_and_save, 'interval', seconds=POLL_SECONDS, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now())
 
 
 # Define a signal handler to gracefully shut down the scheduler
@@ -208,33 +220,27 @@ def get_data():
             data = json.loads(response.read())
     except Exception as e:
         print(f"Feeder unreachable: {e}")
-        return flightData
+        live.failed(datetime.now(), e)
+        return None
     for i in data:
-        # print(i.upper())
-        if data[i][16][0:3] != "PTR":
-            data[i].append(data[i][16][0:3])  # 17 Callsign ICAO ID
-        else:
-            data[i].append("POE")
+        callsign = str(data[i][16] or '') if len(data[i]) > 16 else ''
+        # Airline ICAO code only for airline-style callsigns (ACA123), not registrations (N123AB)
+        airline = 'POE' if callsign[0:3] == 'PTR' else (callsign[0:3] if logbook.AIRLINE_RE.match(callsign) else '')
+        reg = model = desc = alpha = country = ''
         info = aircraft_lookup.lookup(i)
         if info is not None:
-            data[i].append(info['r'])  # 18 Registration code
-            data[i].append(info['t'])  # 19 Model Number
-            data[i].append(info['desc'])  # 20 Aircraft type
-            if data[i][18] != '':
-                prefixCode = get_alpha(data[i][18])
-                if prefixCode != None:
-                    data[i].append(prefixCode[0].lower())  # 21 Code Alpha
-                    data[i].append(prefixCode[1])  # 22 Country
-                # print(prefixCode)
-            if data[i][18] == '' or data[i][19] == '' or data[i][20] == '':
-                p_code = data[i][19]
-                p_type = data[i][20]
-                # if data[i][18] != '':
-                #     p_code = get_aircraft_code(data[i][18])
-                #     p_type = get_aircraft_type(p_code)[0]
-                add_suggestion(i, data[i][18], p_code, p_type)
+            reg, model, desc = info['r'], info['t'], info['desc']
+            prefix = get_alpha(reg) if reg else None
+            if prefix is not None:
+                alpha, country = prefix[0].lower(), prefix[1]
+            if not (reg and model and desc):
+                add_suggestion(i, reg, model, desc)
         else:
             add_suggestion(i, '', '', '')
+        # Always exactly 23 fields so every consumer can index safely:
+        # 17 airline, 18 registration, 19 model, 20 type, 21 country alpha-2, 22 country
+        rec = list(data[i][:17]) + [''] * (17 - len(data[i][:17]))
+        data[i] = rec + [airline, reg, model, desc, alpha, country]
     return data
 
 
@@ -245,12 +251,13 @@ def not_found(e):
 
 @app.route('/')
 def index():
-    return render_template('home.html', flights=flightData)
+    return render_template('home.html', flights=flightData, today=logbook.new_today())
 
 
-@app.route('/flights', methods=['POST'])
+@app.route('/flights', methods=['GET', 'POST'])
 def flights():
-    return flightData
+    # [23] visits so far, [24] first seen - added per request, not stored
+    return {k: v + list(book.seen_info(k)) for k, v in flightData.items()}
 
 
 @app.route('/history')
@@ -508,7 +515,111 @@ def about():
     return render_template('about.html')
 
 
+# ---------------------------------------------------------------- Map, logbook, stats, settings
+def _receiver_json():
+    st = logbook.get_settings()
+    rcv = logbook.receiver(st)
+    return {'lat': rcv[0], 'lon': rcv[1], 'name': st['receiver_name']} if rcv else None
+
+
+@app.route('/map')
+def map_view():
+    return render_template('map.html', receiver=_receiver_json())
+
+
+@app.route('/api/live')
+def api_live():
+    rcv = logbook.receiver()
+    aircraft = []
+    for icao, d in flightData.items():
+        pos = logbook.position(d)
+        visits, first_seen = book.seen_info(icao)
+        a = {'icao': icao, 'lat': pos[0] if pos else None, 'lon': pos[1] if pos else None,
+             'track': logbook.num(d[3]), 'alt': logbook.num(d[4]), 'speed': logbook.num(d[5]),
+             'squawk': logbook.s(d, 6), 'vs': logbook.num(d[15]), 'from': logbook.s(d, 11),
+             'to': logbook.s(d, 12), 'ground': logbook.on_ground(d), 'callsign': logbook.s(d, 16),
+             'airline': logbook.airline_of(d), 'reg': logbook.s(d, 18), 'model': logbook.s(d, 19),
+             'type': logbook.s(d, 20), 'cc': logbook.s(d, 21), 'country': logbook.s(d, 22),
+             'visits': visits, 'first_seen': first_seen,
+             'km': round(logbook.haversine_km(rcv[0], rcv[1], *pos), 1) if rcv and pos else None,
+             'trail': list(live.trails.get(icao, []))}
+        aircraft.append(a)
+    fmt = lambda t: t.strftime("%Y-%m-%d %H:%M:%S") if t else None
+    return jsonify({'aircraft': aircraft, 'receiver': _receiver_json(),
+                    'feeder': {'ok': bool(live.last_ok) and not live.last_error, 'last_ok': fmt(live.last_ok),
+                               'error': live.last_error, 'poll_seconds': POLL_SECONDS}})
+
+
+@app.route('/api/photo/<icao>')
+def api_photo(icao):
+    return jsonify(logbook.photo(icao))
+
+
+@app.route('/aircraft/<icao>')
+def aircraft_page(icao):
+    detail = logbook.aircraft_detail(icao.strip())
+    if detail is None:
+        return render_template('404.html'), 404
+    return render_template('aircraft.html', a=detail, receiver=_receiver_json(),
+                           live=detail['icao'] in flightData)
+
+
+@app.route('/logbook')
+def logbook_page():
+    return render_template('logbook.html', col=logbook.collection(), records=logbook.records(),
+                           today=logbook.new_today(), receiver=_receiver_json(), rebuilding=book.rebuilding)
+
+
+STATS_RANGES = {'7d': 7, '30d': 30, '90d': 90, 'all': None}
+
+
+@app.route('/stats')
+def stats_page():
+    rng = request.args.get('range', '30d')
+    if rng not in STATS_RANGES:
+        rng = '30d'
+    return render_template('stats.html', st=logbook.stats(STATS_RANGES[rng]), rng=rng, ranges=STATS_RANGES)
+
+
+@app.route('/settings', methods=['GET', 'POST'])
+def settings_page():
+    message = ''
+    if request.method == 'POST':
+        before = logbook.receiver()
+        values = {k: request.form.get(k, '') for k in logbook.DEFAULT_SETTINGS}
+        for box in ('alert_emergency', 'alert_new_type'):
+            values[box] = '1' if request.form.get(box) else '0'
+        lat, lon = logbook.num(values['receiver_lat']), logbook.num(values['receiver_lon'])
+        if (values['receiver_lat'] or values['receiver_lon']) and (
+                lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180)):
+            message = 'error:Receiver latitude/longitude must be valid decimal degrees.'
+        else:
+            logbook.save_settings(values)
+            message = 'ok:Settings saved.'
+            if logbook.receiver() != before:
+                book.rebuild_async()
+                message += ' Receiver moved, so records are being recalculated in the background.'
+    return render_template('settings.html', st=logbook.get_settings(), message=message,
+                           alerts=logbook.recent_alerts(), rebuilding=book.rebuilding)
+
+
+@app.route('/settings/test-alert', methods=['POST'])
+def settings_test_alert():
+    results = logbook.send_alert('------', 'test', 'Test alert from FR24 Feeder Redesign', wait=True)
+    return jsonify({'results': results or ['No ntfy or Discord target configured (logged only).']})
+
+
+@app.route('/settings/rebuild', methods=['POST'])
+def settings_rebuild():
+    if not book.rebuilding:
+        book.rebuild_async()
+    return redirect(url_for('settings_page'))
+
+
+# Start polling only once everything above is defined
+scheduler.start()
+
 if __name__ == '__main__':
     debug = os.environ.get('FLASK_DEBUG') == '1'
-    app.run(host="0.0.0.0", port=3000, debug=debug, use_reloader=False)
+    app.run(host="0.0.0.0", port=int(os.environ.get('PORT', '3000')), debug=debug, use_reloader=False)
     # app.run(debug=True)

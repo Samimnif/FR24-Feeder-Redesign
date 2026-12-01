@@ -1,0 +1,152 @@
+<!doctype html>
+<html>
+
+<head>
+    <title>Logbook</title>
+    {% include '_head.html' %}
+</head>
+
+{% macro first_chip(f) -%}
+<a class="first-chip" href="/aircraft/{{ f.icao24 }}">
+    {% if f.kind == 'model' %}<i class="bi bi-airplane"></i> {{ f.value }}{% if f.label %} <span class="text-body-secondary">{{ f.label }}</span>{% endif %}
+    {% elif f.kind == 'airline' %}<img src="https://images.planefinder.net/api/logo-square/{{ f.value }}/h/30" alt="" height="16"> {{ f.value }}
+    {% else %}<img class="flag" src="/static/flags/4x3/{{ f.value }}.svg" alt=""> {{ f.label or f.value|upper }}{% endif %}
+</a>
+{%- endmacro %}
+
+<body>
+    {% include '_nav.html' %}
+    <div class="container py-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-end mb-3 gap-2">
+            <div>
+                <h2 class="mb-0"><i class="bi bi-journal-bookmark-fill" style="padding-right: 8px;"></i>Logbook</h2>
+                <div class="text-body-secondary">Everything your feeder has ever picked up.</div>
+            </div>
+            <form class="d-flex" action="/aircraft/" onsubmit="this.action='/aircraft/' + encodeURIComponent(this.q.value.trim()); return !!this.q.value.trim();">
+                <input class="form-control form-control-sm me-2" name="q" placeholder="ICAO hex, e.g. c0606b" aria-label="Look up aircraft by ICAO hex">
+                <button class="btn btn-sm btn-outline-success" type="submit">Open</button>
+            </form>
+        </div>
+
+        {% if rebuilding %}
+        <div class="alert alert-info"><span class="spinner-border spinner-border-sm"></span> Rebuilding the logbook from your history. Refresh in a minute.</div>
+        {% endif %}
+
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-md-3"><div class="stat-tile"><div class="label">Aircraft</div><div class="value">{{ '{:,}'.format(col.totals.aircraft) }}</div></div></div>
+            <div class="col-6 col-md-3"><div class="stat-tile"><div class="label">Types</div><div class="value">{{ '{:,}'.format(col.totals.types) }}</div></div></div>
+            <div class="col-6 col-md-3"><div class="stat-tile"><div class="label">Airlines</div><div class="value">{{ '{:,}'.format(col.totals.airlines) }}</div></div></div>
+            <div class="col-6 col-md-3"><div class="stat-tile"><div class="label">Countries</div><div class="value">{{ '{:,}'.format(col.totals.countries) }}</div></div></div>
+        </div>
+
+        <h5 class="mb-2">Records</h5>
+        <div class="row g-3 mb-4">
+            {% for r in records %}
+            <div class="col-6 col-lg-3">
+                <div class="stat-tile">
+                    <div class="label"><i class="bi {{ r.icon }}"></i> {{ r.label }}</div>
+                    {% if r.row %}
+                    <div class="value">{{ '{:,}'.format(r.row.value|round(1) if r.unit == 'km' else r.row.value|int) }} <span class="fs-6 fw-normal">{{ r.unit }}</span></div>
+                    <div class="sub">
+                        {% if r.row.icao24 %}<a href="/aircraft/{{ r.row.icao24 }}">{{ r.row.callsign or r.row.reg or r.row.icao24 }}</a>{% if r.row.model %} · {{ r.row.model }}{% endif %} · {% endif %}{{ r.row.ts }}
+                    </div>
+                    {% elif r.key == 'farthest' and not receiver %}
+                    <div class="sub mt-1">Set your receiver location in <a href="/settings">Settings</a>.</div>
+                    {% else %}
+                    <div class="value">—</div>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="card mb-4">
+            <div class="card-body">
+                <h5 class="card-title"><i class="bi bi-stars" style="padding-right: 5px;"></i>New today</h5>
+                <p class="text-body-secondary small mb-2">{{ today.aircraft|length }} aircraft seen for the first time, out of {{ today.seen_today }} seen today.</p>
+                {% if today.firsts %}
+                <div class="mb-2">{% for f in today.firsts %}{{ first_chip(f) }}{% endfor %}</div>
+                {% endif %}
+                {% if today.aircraft %}
+                <div class="small">
+                    {% for a in today.aircraft[:60] %}<a class="me-2" href="/aircraft/{{ a.icao24 }}">{% if a.cc %}<img class="flag" src="/static/flags/4x3/{{ a.cc }}.svg" alt=""> {% endif %}{{ a.reg or a.callsign or a.icao24 }}{% if a.model %} <span class="text-body-secondary">{{ a.model }}</span>{% endif %}</a>{% endfor %}
+                    {% if today.aircraft|length > 60 %}<span class="text-body-secondary">and {{ today.aircraft|length - 60 }} more</span>{% endif %}
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <ul class="nav nav-tabs" role="tablist">
+            <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-firsts" type="button">Recent firsts</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-rare" type="button">Rare <span class="badge text-bg-secondary">{{ col.rare|length }}</span></button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-types" type="button">Types <span class="badge text-bg-secondary">{{ col.types|length }}</span></button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-airlines" type="button">Airlines <span class="badge text-bg-secondary">{{ col.airlines|length }}</span></button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-countries" type="button">Countries <span class="badge text-bg-secondary">{{ col.countries|length }}</span></button></li>
+        </ul>
+        <div class="tab-content border border-top-0 rounded-bottom p-3 mb-5">
+            <div class="tab-pane fade show active" id="tab-firsts">
+                {% if not col.recent %}<p class="text-body-secondary mb-0">Nothing yet. Firsts show up here as your feeder sees new types, airlines and countries.</p>{% endif %}
+                <table class="table table-sm small mb-0">
+                    <tbody>
+                        {% for f in col.recent %}
+                        <tr><td class="text-nowrap text-body-secondary" style="width: 1%;">{{ f.ts }}</td>
+                            <td style="width: 1%;"><span class="badge text-bg-light border">{{ {'model': 'Type', 'airline': 'Airline', 'country': 'Country'}[f.kind] }}</span></td>
+                            <td>{{ first_chip(f) }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="tab-pane fade" id="tab-rare">
+                <p class="small text-body-secondary">Aircraft whose type you have only ever seen once.</p>
+                <table class="table table-sm table-hover small mb-0">
+                    <thead><tr><th>Aircraft</th><th>Type</th><th>Country</th><th>Last seen</th></tr></thead>
+                    <tbody>
+                        {% for a in col.rare %}
+                        <tr><td><a href="/aircraft/{{ a.icao24 }}">{{ a.reg or a.callsign or a.icao24 }}</a></td>
+                            <td><span class="badge text-bg-secondary">{{ a.model }}</span> {{ a.type }}</td>
+                            <td>{% if a.cc %}<img class="flag" src="/static/flags/4x3/{{ a.cc }}.svg" alt=""> {{ a.country }}{% endif %}</td>
+                            <td>{{ a.last_seen }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="tab-pane fade" id="tab-types">
+                <table class="table table-sm table-hover small mb-0">
+                    <thead><tr><th>Model</th><th>Type</th><th class="text-end">Aircraft</th><th>First seen</th></tr></thead>
+                    <tbody>
+                        {% for t in col.types %}
+                        <tr><td><a href="/search?mode=custom&model={{ t.model }}&go=1">{{ t.model }}</a></td><td>{{ t.type }}</td>
+                            <td class="text-end">{{ t.count }}</td><td class="text-body-secondary">{{ t.first }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="tab-pane fade" id="tab-airlines">
+                <table class="table table-sm table-hover small mb-0">
+                    <thead><tr><th>Airline</th><th>Example callsign</th><th class="text-end">Aircraft</th><th>First seen</th></tr></thead>
+                    <tbody>
+                        {% for a in col.airlines %}
+                        <tr><td><img src="https://images.planefinder.net/api/logo-square/{{ a.airline }}/h/30" alt="" height="18">
+                                <a href="/search?mode=custom&airline={{ a.airline }}&go=1">{{ a.airline }}</a></td>
+                            <td>{{ a.callsign }}</td><td class="text-end">{{ a.count }}</td><td class="text-body-secondary">{{ a.first }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="tab-pane fade" id="tab-countries">
+                <table class="table table-sm table-hover small mb-0">
+                    <thead><tr><th>Country of registration</th><th class="text-end">Aircraft</th><th>First seen</th></tr></thead>
+                    <tbody>
+                        {% for c in col.countries %}
+                        <tr><td><img class="flag" src="/static/flags/4x3/{{ c.cc }}.svg" alt="">
+                                <a href="/search?mode=custom&country={{ c.cc }}&go=1">{{ c.country }}</a></td>
+                            <td class="text-end">{{ c.count }}</td><td class="text-body-secondary">{{ c.first }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</body>
+
+</html>

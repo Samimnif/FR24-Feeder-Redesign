@@ -1,13 +1,8 @@
 <html>
 
 <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"
-        integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"
-        integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL"
-        crossorigin="anonymous"></script>
+    <title>Live</title>
+    {% include '_head.html' %}
     <style>
         /* Define the spinning animation */
         @keyframes spin {
@@ -30,6 +25,16 @@
         //var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'))
         //var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) { return new bootstrap.Tooltip(tooltipTriggerEl) })
         // Function to fetch and update flights data
+        // [23] visits so far, [24] first seen (added by /flights)
+        function seenBadge(flight) {
+            const visits = flight[23] || 0;
+            const today = new Date().toISOString().slice(0, 10);
+            if (visits <= 1 && (flight[24] || '').slice(0, 10) === today) {
+                return '<span class="badge text-bg-warning"><i class="bi bi-stars"></i> New</span>';
+            }
+            return visits > 1 ? `<span class="badge text-bg-info" title="First seen ${flight[24]}">Seen ${visits}×</span>` : '';
+        }
+
         function refreshFlights() {
             fetch('/flights', {
                 method: 'POST',
@@ -70,14 +75,15 @@
                                     <h5 class="card-header">
                                         <div class="row">
                                             <div class="col"><b>${flight[17] === '' ? '<i class="bi bi-airplane" width="auto" height="30"></i>' : `<img src="https://images.planefinder.net/api/logo-square/${flight[17]}/h/30" alt="" width="auto" height="30"><!--<img src="https://www.flightaware.com/images/airline_logos/90p/${flight[17]}.png" alt="" width="auto" height="30">-->`} ${flight[16] === '' ? 'N/A' : flight[16]}</b></div>
-                                            <div class="col">${flight[18] === undefined ? '' : flight[18]} ${flight[21] === undefined ? '' : `<img src="/static/flags/4x3/${flight[21]}.svg" alt="flag" width="auto" height="15">`}</div>
+                                            <div class="col">${flight[18] || ''} ${flight[21] ? `<img src="/static/flags/4x3/${flight[21]}.svg" alt="flag" width="auto" height="15">` : ''}</div>
                                             <!--<div class="col-3">--><!--</div>-->
                                         </div>
                                         <div class="row justify-content-end">
                                             <h6>
                                                 <div class="">
-                                                    <!--<div class="col">-->${flight[19] === undefined ? '' : `<span class="badge text-bg-secondary">${flight[19]}</span>`}<!--</div>-->
-                                                    <!--<div class="col">-->${flight[20] === undefined ? '' : `<span class="badge text-bg-success">${flight[20]}</span>`}<!--</div>-->
+                                                    <!--<div class="col">-->${flight[19] ? `<span class="badge text-bg-secondary">${flight[19]}</span>` : ''}<!--</div>-->
+                                                    <!--<div class="col">-->${flight[20] ? `<span class="badge text-bg-success">${flight[20]}</span>` : ''}<!--</div>-->
+                                                    ${seenBadge(flight)}
                                                 </div>
                                             </h6>
                                         </div>
@@ -89,7 +95,7 @@
                                             <div class="col"><b>:</b></div>
                                         </div>-->
                                         <div class="row">
-                                            <div class="col"><b>ICAO:</b> ${key}</div>
+                                            <div class="col"><b>ICAO:</b> <a href="/aircraft/${key}">${key}</a></div>
                                             <div class="col"><b>SQW:</b> ${flight[6]}</div>
                                         </div>
                                         <div class="row">
@@ -130,56 +136,27 @@
 </head>
 
 <body>
-    <nav class="navbar navbar-expand-lg bg-body-tertiary" data-bs-theme="dark">
-        <div class="container-fluid">
-            <a class="navbar-brand mb-0 h1" href="/">
-                <img src="/static/logo.png" alt="fr24" width="auto" height="24">
-            </a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse"
-                data-bs-target="#navbarSupportedContent" aria-controls="navbarSupportedContent" aria-expanded="false"
-                aria-label="Toggle navigation">
-                <span class="navbar-toggler-icon"></span>
-            </button>
-            <div class="collapse navbar-collapse" id="navbarSupportedContent">
-                <ul class="navbar-nav me-auto mb-2 mb-lg-0">
-                    <li class="nav-item">
-                        <a class="nav-link" aria-current="page" href="/unidentified"><i class="bi bi-airplane-fill" style="padding-right: 5px;"></i>Unidentified</a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link" href="/history"><i class="bi bi-clock-history" style="padding-right: 5px;"></i>History</a>
-                    </li>
-                    <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown"
-                            aria-expanded="false">
-                            <i class="bi bi-search" style="padding-right: 5px;"></i>Search
-                        </a>
-                        <ul class="dropdown-menu">
-                            <li><a class="dropdown-item {% if mode == 'date' %}active{% endif %}" href="/search?mode=date"><i class="bi bi-calendar-week"
-                                        style="padding-right: 5px;"></i>By Date</a></li>
-                            <li><a class="dropdown-item {% if mode == 'custom' %}active{% endif %}" href="/search?mode=custom"><i class="bi bi-clipboard-data-fill"
-                                        style="padding-right: 5px;"></i>Custom Search</a></li>
-                            <li>
-                                <hr class="dropdown-divider">
-                            </li>
-                            <li><a class="dropdown-item" href="/export_data"><i class="bi bi-floppy2"
-                                        style="padding-right: 5px;"></i>Export Data</a></li>
-                        </ul>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link" href="/about"><i class="bi bi-h-square" style="padding-right: 5px;"></i>About</a>
-                    </li>
-                </ul>
-                <!--
-                <form class="d-flex" role="search">
-                    <input class="form-control me-2" type="search" placeholder="Search" aria-label="Search">
-                    <button class="btn btn-outline-success" type="submit">Search</button>
-                </form>
-                -->
-            </div>
-        </div>
-    </nav>
+    {% include '_nav.html' %}
     <br>
     <div class="container">
+        {% if today.firsts or today.aircraft %}
+        <div class="card mb-3">
+            <div class="card-body py-2">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <b><i class="bi bi-stars" style="padding-right: 5px;"></i>New today</b>
+                    <span class="text-body-secondary small">{{ today.aircraft|length }} new aircraft out of {{ today.seen_today }} seen today
+                        · <a href="/logbook">Logbook</a></span>
+                </div>
+                {% for f in today.firsts %}
+                <a class="first-chip" href="/aircraft/{{ f.icao24 }}">
+                    {% if f.kind == 'model' %}<i class="bi bi-airplane"></i> First {{ f.value }}{% if f.label %} <span class="text-body-secondary">{{ f.label }}</span>{% endif %}
+                    {% elif f.kind == 'airline' %}<img src="https://images.planefinder.net/api/logo-square/{{ f.value }}/h/30" alt="" height="16"> First {{ f.value }}
+                    {% else %}<img class="flag" src="/static/flags/4x3/{{ f.value }}.svg" alt=""> First from {{ f.label or f.value|upper }}{% endif %}
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
         <div class="row" id="flights-container">
             <div class="text-center">
                 <div class="spinner-grow" role="status">

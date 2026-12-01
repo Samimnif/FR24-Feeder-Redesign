@@ -1,0 +1,148 @@
+<!doctype html>
+<html>
+
+<head>
+    <title>Settings</title>
+    {% include '_head.html' %}
+</head>
+
+<body>
+    {% include '_nav.html' %}
+    <div class="container py-4" style="max-width: 860px;">
+        <h2 class="mb-3"><i class="bi bi-gear-fill" style="padding-right: 8px;"></i>Settings</h2>
+
+        {% if message %}
+        {% set kind, text = message.split(':', 1) %}
+        <div class="alert {{ 'alert-success' if kind == 'ok' else 'alert-danger' }}">{{ text }}</div>
+        {% endif %}
+
+        <form method="post">
+            <div class="card mb-4">
+                <div class="card-body">
+                    <h5 class="card-title"><i class="bi bi-broadcast-pin"></i> Receiver location</h5>
+                    <p class="small text-body-secondary">Where your antenna is. Used for range rings on the map, distances,
+                        the farthest-contact record and closest passes. It never leaves this app.</p>
+                    <div class="row g-2">
+                        <div class="col-md-4">
+                            <label class="form-label small" for="receiver_name">Name</label>
+                            <input class="form-control" id="receiver_name" name="receiver_name" value="{{ st.receiver_name }}">
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small" for="receiver_lat">Latitude</label>
+                            <input class="form-control" id="receiver_lat" name="receiver_lat" value="{{ st.receiver_lat }}" placeholder="45.4215" inputmode="decimal">
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small" for="receiver_lon">Longitude</label>
+                            <input class="form-control" id="receiver_lon" name="receiver_lon" value="{{ st.receiver_lon }}" placeholder="-75.6972" inputmode="decimal">
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-link btn-sm px-0 mt-1" id="useLocation"><i class="bi bi-crosshair"></i> Use this device's location</button>
+                </div>
+            </div>
+
+            <div class="card mb-4">
+                <div class="card-body">
+                    <h5 class="card-title"><i class="bi bi-bell-fill"></i> Alerts</h5>
+                    <p class="small text-body-secondary">Alerts are always logged below. Add an
+                        <a href="https://ntfy.sh" target="_blank">ntfy</a> topic URL or a Discord webhook to also get them on your phone.
+                        The same alert for the same aircraft is sent at most once every 2 hours.</p>
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label small" for="ntfy_url">ntfy topic URL</label>
+                            <input class="form-control" id="ntfy_url" name="ntfy_url" value="{{ st.ntfy_url }}" placeholder="https://ntfy.sh/my-secret-topic">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small" for="discord_webhook">Discord webhook URL</label>
+                            <input class="form-control" id="discord_webhook" name="discord_webhook" value="{{ st.discord_webhook }}" placeholder="https://discord.com/api/webhooks/…">
+                        </div>
+                    </div>
+                    <div class="form-check mb-1">
+                        <input class="form-check-input" type="checkbox" id="alert_emergency" name="alert_emergency" {% if st.alert_emergency == '1' %}checked{% endif %}>
+                        <label class="form-check-label" for="alert_emergency">Emergency squawks (7500, 7600, 7700)</label>
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="alert_new_type" name="alert_new_type" {% if st.alert_new_type == '1' %}checked{% endif %}>
+                        <label class="form-check-label" for="alert_new_type">First time a new aircraft type is seen</label>
+                    </div>
+                    <div class="row g-2 align-items-center mb-3">
+                        <div class="col-auto"><label class="col-form-label" for="alert_return_days">Aircraft returning after</label></div>
+                        <div class="col-auto"><input class="form-control" style="width: 90px;" type="number" min="0" id="alert_return_days" name="alert_return_days" value="{{ st.alert_return_days }}"></div>
+                        <div class="col-auto"><span class="form-text">days away (0 = off)</span></div>
+                    </div>
+                    <label class="form-label small" for="watchlist">Watchlist</label>
+                    <textarea class="form-control font-monospace" id="watchlist" name="watchlist" rows="3" placeholder="C-FTJP, B748, ACA8*, 4CA9C3">{{ st.watchlist }}</textarea>
+                    <div class="form-text">Comma or line separated. Each entry matches an ICAO hex, registration, callsign or model code. End with <code>*</code> to match a prefix.</div>
+                </div>
+            </div>
+
+            <div class="card mb-4">
+                <div class="card-body">
+                    <h5 class="card-title"><i class="bi bi-image"></i> Aircraft photos</h5>
+                    <p class="small text-body-secondary">Photos come from the <a href="https://www.planespotters.net/photo/api" target="_blank">planespotters.net API</a>,
+                        which requires apps to identify themselves with a contact URL or email. Photos stay off until you add one.</p>
+                    <label class="form-label small" for="photo_contact">Your contact URL or email</label>
+                    <input class="form-control" id="photo_contact" name="photo_contact" value="{{ st.photo_contact }}" placeholder="https://github.com/you or you@example.com">
+                </div>
+            </div>
+
+            <button class="btn btn-success mb-4" type="submit"><i class="bi bi-check-lg"></i> Save settings</button>
+        </form>
+
+        <div class="card mb-4">
+            <div class="card-body">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <h5 class="card-title mb-0">Recent alerts</h5>
+                    <div>
+                        <span class="small text-body-secondary me-2" id="testResult"></span>
+                        <button class="btn btn-sm btn-outline-secondary" id="testAlert"><i class="bi bi-send"></i> Send test alert</button>
+                    </div>
+                </div>
+                {% if alerts %}
+                <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                    <table class="table table-sm small mb-0">
+                        <thead><tr><th>Time</th><th>Alert</th><th>Delivered</th></tr></thead>
+                        <tbody>
+                            {% for a in alerts %}
+                            <tr><td class="text-nowrap">{{ a.ts }}</td>
+                                <td>{% if a.icao24 and a.icao24 != '------' %}<a href="/aircraft/{{ a.icao24 }}">{{ a.message }}</a>{% else %}{{ a.message }}{% endif %}</td>
+                                <td class="text-body-secondary">{{ a.delivered or '…' }}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}<p class="small text-body-secondary mb-0">No alerts yet.</p>{% endif %}
+            </div>
+        </div>
+
+        <div class="card mb-5">
+            <div class="card-body">
+                <h5 class="card-title">Logbook maintenance</h5>
+                <p class="small text-body-secondary">Rebuilds visits, firsts and records from the full history. This runs
+                    automatically when the receiver location changes.</p>
+                <form method="post" action="/settings/rebuild">
+                    <button class="btn btn-sm btn-outline-secondary" type="submit" {% if rebuilding %}disabled{% endif %}>
+                        {% if rebuilding %}<span class="spinner-border spinner-border-sm"></span> Rebuilding…{% else %}<i class="bi bi-arrow-repeat"></i> Rebuild logbook{% endif %}
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.getElementById('useLocation').onclick = () => {
+            if (!navigator.geolocation) return alert('This browser cannot share its location.');
+            navigator.geolocation.getCurrentPosition(p => {
+                document.getElementById('receiver_lat').value = p.coords.latitude.toFixed(5);
+                document.getElementById('receiver_lon').value = p.coords.longitude.toFixed(5);
+            }, e => alert('Could not get location: ' + e.message));
+        };
+        document.getElementById('testAlert').onclick = () => {
+            const out = document.getElementById('testResult');
+            out.textContent = 'Sending…';
+            fetch('/settings/test-alert', { method: 'POST' }).then(r => r.json())
+                .then(d => out.textContent = d.results.join('; ')).catch(() => out.textContent = 'Failed');
+        };
+    </script>
+</body>
+
+</html>

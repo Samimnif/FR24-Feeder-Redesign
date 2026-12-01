@@ -1,0 +1,274 @@
+<!doctype html>
+<html>
+
+<head>
+    <title>Live Map</title>
+    {% include '_head.html' %}
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        .leaflet-tile-pane { filter: grayscale(1) brightness(1.04) contrast(.92); }
+        html, body { height: 100%; margin: 0; }
+        body { display: flex; flex-direction: column; background: var(--bs-body-bg); }
+        .map-wrap { flex: 1; display: flex; min-height: 0; position: relative; }
+        .map-area { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; }
+        #map { flex: 1; }
+        #panel { width: 360px; overflow-y: auto; border-left: 1px solid var(--bs-border-color); background: var(--bs-body-bg); }
+        @media (max-width: 768px) {
+            .map-wrap { flex-direction: column; }
+            #panel { width: 100%; height: 42%; border-left: 0; border-top: 1px solid var(--bs-border-color); }
+        }
+        .overlay { position: absolute; z-index: 500; background: rgba(255, 255, 255, .92); border-radius: .5rem;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, .2); padding: .4rem .7rem; font-size: .85rem; }
+        #status { top: 10px; left: 54px; }
+        #legend { bottom: 22px; left: 10px; }
+        #controls { top: 10px; right: 10px; }
+        .alt-bar { width: 160px; height: 8px; border-radius: 4px; margin: 4px 0 2px; }
+        .plane-icon { background: none; border: none; }
+        .plane-icon svg { overflow: visible; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .35)); }
+        .plane-label { background: rgba(255, 255, 255, .85); border: 0; box-shadow: none; padding: 0 4px;
+            font-size: 11px; font-weight: 600; }
+        .plane-label::before { display: none; }
+        .ac-row { cursor: pointer; }
+        .kv { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem .75rem; }
+        .kv .k { font-size: .75rem; color: var(--bs-secondary-color); text-transform: uppercase; }
+        .kv .v { font-weight: 600; }
+        .photo { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: .4rem; background: var(--bs-tertiary-bg); }
+        .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+    </style>
+</head>
+
+<body>
+    {% include '_nav.html' %}
+    <div class="map-wrap">
+        <div class="map-area">
+        <div id="map"></div>
+        <div id="status" class="overlay"><span class="dot bg-secondary"></span>Connecting…</div>
+        <div id="controls" class="overlay">
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="showLabels" checked>
+                <label class="form-check-label" for="showLabels">Labels</label>
+            </div>
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="showTrails" checked>
+                <label class="form-check-label" for="showTrails">Trails</label>
+            </div>
+        </div>
+        <div id="legend" class="overlay">
+            <div>Altitude (ft)</div>
+            <div class="alt-bar" id="altBar"></div>
+            <div class="d-flex justify-content-between" style="width:160px"><span>0</span><span>20k</span><span>40k+</span></div>
+            <div class="mt-1"><span class="dot" style="background:#8a8f98"></span>On ground / unknown</div>
+        </div>
+        </div>
+        <div id="panel" class="p-3"></div>
+    </div>
+
+    <script>
+        const RECEIVER = {{ receiver|tojson }};
+        const POLL_MS = 5000;
+
+        // Altitude: one hue, light (low) to dark (high)
+        const ALT_STOPS = [[0, [158, 202, 225]], [10000, [66, 146, 198]], [20000, [33, 113, 181]],
+                           [30000, [8, 81, 156]], [40000, [8, 48, 107]]];
+        function altColor(alt, ground) {
+            if (ground || alt === null || alt === undefined) return '#8a8f98';
+            if (alt >= 40000) return 'rgb(8,48,107)';
+            for (let i = 1; i < ALT_STOPS.length; i++) {
+                const [a1, c1] = ALT_STOPS[i - 1], [a2, c2] = ALT_STOPS[i];
+                if (alt <= a2) {
+                    const t = Math.max(0, (alt - a1) / (a2 - a1));
+                    return `rgb(${c1.map((v, k) => Math.round(v + (c2[k] - v) * t)).join(',')})`;
+                }
+            }
+        }
+        document.getElementById('altBar').style.background =
+            `linear-gradient(to right, ${ALT_STOPS.map(([, c]) => `rgb(${c.join(',')})`).join(',')})`;
+
+        const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const fmt = (v, unit, digits = 0) => v === null || v === undefined || v === '' ? '—' :
+            `${Number(v).toLocaleString(undefined, { maximumFractionDigits: digits })}${unit ? ' ' + unit : ''}`;
+        const EMERGENCY = { '7500': 'Hijack', '7600': 'Radio failure', '7700': 'Emergency' };
+
+        const map = L.map('map', { worldCopyJump: true }).setView(RECEIVER ? [RECEIVER.lat, RECEIVER.lon] : [30, 0], RECEIVER ? 8 : 2);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 18,
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }).addTo(map);
+
+        if (RECEIVER) {
+            L.circleMarker([RECEIVER.lat, RECEIVER.lon], { radius: 6, color: '#fff', weight: 2, fillColor: '#588157', fillOpacity: 1 })
+                .bindTooltip(esc(RECEIVER.name)).addTo(map);
+            [50, 100, 150, 200, 300].forEach(km => {
+                L.circle([RECEIVER.lat, RECEIVER.lon], { radius: km * 1000, color: '#588157', weight: 1, opacity: .45, fill: false, dashArray: '4 4', interactive: false }).addTo(map);
+                L.marker(L.latLng(RECEIVER.lat + km / 111.2, RECEIVER.lon), {
+                    interactive: false,
+                    icon: L.divIcon({ className: 'text-success small fw-semibold', html: `${km} km`, iconSize: [50, 14], iconAnchor: [25, 7] })
+                }).addTo(map);
+            });
+        }
+
+        const PLANE_PATH = 'M12 1.5 L13.6 8.6 L21.5 13 L21.5 14.8 L13.6 12.6 L13.1 18.2 L15.8 20.3 L15.8 21.6 L12 20.6 L8.2 21.6 L8.2 20.3 L10.9 18.2 L10.4 12.6 L2.5 14.8 L2.5 13 L10.4 8.6 Z';
+        function planeIcon(a, selected) {
+            const size = selected ? 30 : 24;
+            const color = altColor(a.alt, a.ground);
+            const emergency = EMERGENCY[a.squawk];
+            return L.divIcon({
+                className: 'plane-icon', iconSize: [size, size], iconAnchor: [size / 2, size / 2],
+                html: `<svg width="${size}" height="${size}" viewBox="0 0 24 24" style="transform: rotate(${a.track || 0}deg)">
+                         <path d="${PLANE_PATH}" fill="${emergency ? '#d03b3b' : color}" stroke="${selected ? '#f4b400' : '#fff'}" stroke-width="${selected ? 1.6 : 1}"/>
+                       </svg>`
+            });
+        }
+
+        const markers = {}, trails = {};
+        let aircraft = {}, selected = null, firstFit = !RECEIVER, photoFor = null;
+        const showLabels = document.getElementById('showLabels');
+        const showTrails = document.getElementById('showTrails');
+
+        function render() {
+            const labels = showLabels.checked, trailsOn = showTrails.checked;
+            for (const icao of Object.keys(markers)) {
+                if (!aircraft[icao] || aircraft[icao].lat === null) {
+                    markers[icao].remove(); delete markers[icao];
+                    if (trails[icao]) { trails[icao].remove(); delete trails[icao]; }
+                }
+            }
+            for (const a of Object.values(aircraft)) {
+                if (a.lat === null) continue;
+                const isSel = a.icao === selected;
+                let m = markers[a.icao];
+                if (!m) {
+                    m = markers[a.icao] = L.marker([a.lat, a.lon]).addTo(map);
+                    m.on('click', () => select(a.icao));
+                }
+                m.setLatLng([a.lat, a.lon]).setIcon(planeIcon(a, isSel)).setZIndexOffset(isSel ? 1000 : 0);
+                const label = a.callsign || a.reg || a.icao;
+                m.unbindTooltip();
+                m.bindTooltip(esc(label), { permanent: labels || isSel, direction: 'right', offset: [10, 0], className: 'plane-label' });
+
+                if (trailsOn && a.trail.length > 1) {
+                    const opts = { color: altColor(a.alt, a.ground), weight: isSel ? 3 : 2, opacity: isSel ? .95 : .55, interactive: false };
+                    if (trails[a.icao]) trails[a.icao].setLatLngs(a.trail.map(p => [p[0], p[1]])).setStyle(opts);
+                    else trails[a.icao] = L.polyline(a.trail.map(p => [p[0], p[1]]), opts).addTo(map);
+                } else if (trails[a.icao]) { trails[a.icao].remove(); delete trails[a.icao]; }
+            }
+            renderPanel();
+        }
+
+        function select(icao) {
+            selected = selected === icao ? null : icao;
+            render();
+        }
+
+        function renderPanel() {
+            const panel = document.getElementById('panel');
+            const a = selected && aircraft[selected];
+            if (!a) {
+                if (selected) selected = null;
+                const list = Object.values(aircraft).sort((x, y) => (x.km ?? 1e9) - (y.km ?? 1e9));
+                panel.innerHTML = `
+                    <h6 class="mb-2">${list.length} aircraft ${RECEIVER ? '<span class="text-body-secondary small">· nearest first</span>' : ''}</h6>
+                    ${RECEIVER ? '' : `<div class="alert alert-info py-2 small">Set your receiver location in <a href="/settings">Settings</a> to see range rings, distances and range records.</div>`}
+                    <table class="table table-sm table-hover small mb-0">
+                      <thead><tr><th>Flight</th><th>Type</th><th class="text-end">Alt</th>${RECEIVER ? '<th class="text-end">km</th>' : ''}</tr></thead>
+                      <tbody>${list.map(x => `
+                        <tr class="ac-row" data-icao="${esc(x.icao)}">
+                          <td><span class="dot" style="background:${EMERGENCY[x.squawk] ? '#d03b3b' : altColor(x.alt, x.ground)}"></span>${esc(x.callsign || x.reg || x.icao)}
+                              ${x.visits <= 1 && (x.first_seen || '').slice(0, 10) === new Date().toISOString().slice(0, 10) ? '<span class="badge text-bg-warning">New</span>' : ''}
+                              ${x.lat === null ? '<i class="bi bi-geo-alt text-body-tertiary" title="No position"></i>' : ''}</td>
+                          <td>${esc(x.model)}</td>
+                          <td class="text-end">${x.ground ? 'GND' : fmt(x.alt)}</td>
+                          ${RECEIVER ? `<td class="text-end">${fmt(x.km)}</td>` : ''}
+                        </tr>`).join('')}</tbody>
+                    </table>`;
+                panel.querySelectorAll('.ac-row').forEach(r => r.onclick = () => {
+                    const x = aircraft[r.dataset.icao];
+                    select(x.icao);
+                    if (x.lat !== null) map.panTo([x.lat, x.lon]);
+                });
+                return;
+            }
+            const sq = EMERGENCY[a.squawk];
+            const isNew = a.visits <= 1 && (a.first_seen || '').slice(0, 10) === new Date().toISOString().slice(0, 10);
+            panel.innerHTML = `
+                <div class="d-flex justify-content-between align-items-start mb-2">
+                  <div>
+                    <h5 class="mb-0">${a.airline ? `<img src="https://images.planefinder.net/api/logo-square/${esc(a.airline)}/h/30" height="24" alt=""> ` : '<i class="bi bi-airplane"></i> '}${esc(a.callsign || 'No callsign')}</h5>
+                    <div class="text-body-secondary">${esc(a.reg)} ${a.cc ? `<img class="flag" src="/static/flags/4x3/${esc(a.cc)}.svg" alt=""> ${esc(a.country)}` : ''}</div>
+                  </div>
+                  <button class="btn btn-sm btn-outline-secondary" id="closePanel" aria-label="Close"><i class="bi bi-x-lg"></i></button>
+                </div>
+                <div id="photoBox" class="mb-2"></div>
+                <div class="mb-2">
+                  ${a.model ? `<span class="badge text-bg-secondary">${esc(a.model)}</span>` : ''}
+                  ${a.type ? `<span class="badge text-bg-success">${esc(a.type)}</span>` : ''}
+                  ${isNew ? '<span class="badge text-bg-warning"><i class="bi bi-stars"></i> First time seen</span>'
+                          : `<span class="badge text-bg-info">Seen ${a.visits}× · since ${esc((a.first_seen || '').slice(0, 10))}</span>`}
+                </div>
+                ${sq ? `<div class="alert alert-danger py-2"><i class="bi bi-exclamation-triangle-fill"></i> Squawk ${esc(a.squawk)}: ${sq}</div>` : ''}
+                <div class="kv mb-3">
+                  <div><div class="k">Altitude</div><div class="v">${a.ground ? 'On ground' : fmt(a.alt, 'ft')}</div></div>
+                  <div><div class="k">Speed</div><div class="v">${fmt(a.speed, 'kts')}</div></div>
+                  <div><div class="k">Vertical</div><div class="v">${fmt(a.vs, 'fpm')}</div></div>
+                  <div><div class="k">Track</div><div class="v">${fmt(a.track, '°')}</div></div>
+                  <div><div class="k">Squawk</div><div class="v">${esc(a.squawk) || '—'}</div></div>
+                  <div><div class="k">Distance</div><div class="v">${a.km === null ? '—' : fmt(a.km, 'km', 1)}</div></div>
+                  <div><div class="k">Route</div><div class="v">${a.from || a.to ? `${esc(a.from || '?')} → ${esc(a.to || '?')}` : '—'}</div></div>
+                  <div><div class="k">ICAO</div><div class="v">${esc(a.icao)}</div></div>
+                </div>
+                <a class="btn btn-success btn-sm mb-2" href="/aircraft/${esc(a.icao)}"><i class="bi bi-journal-text"></i> Aircraft history</a>
+                <div class="d-flex flex-wrap gap-1">
+                  <a href="https://www.flightradar24.com/${esc(a.callsign)}" target="_blank" class="btn btn-primary btn-sm ${a.callsign ? '' : 'disabled'}"><img src="/static/logo.png" alt="FR24" height="18"></a>
+                  <a href="https://flightaware.com/live/modes/${esc(a.icao)}/redirect" target="_blank" class="btn btn-primary btn-sm"><img src="/static/flightaware-logo.png" alt="FlightAware" height="18"></a>
+                  <a href="https://planefinder.net/flight/${esc(a.callsign)}" target="_blank" class="btn btn-primary btn-sm ${a.callsign ? '' : 'disabled'}"><img src="/static/pf-logo.svg" alt="Plane Finder" height="18"></a>
+                </div>`;
+            document.getElementById('closePanel').onclick = () => select(a.icao);
+            loadPhoto(a.icao);
+        }
+
+        const photoCache = {};
+        function loadPhoto(icao) {
+            const show = p => {
+                const box = document.getElementById('photoBox');
+                if (!box || selected !== icao) return;
+                if (p && p.src) {
+                    box.innerHTML = `<a href="${esc(p.link)}" target="_blank"><img class="photo" src="${esc(p.src)}" alt="Aircraft photo"></a>
+                        <div class="small text-body-secondary">© ${esc(p.photographer)} · planespotters.net</div>`;
+                } else if (p && p.disabled) {
+                    box.innerHTML = `<div class="small text-body-secondary"><i class="bi bi-image"></i> Photos are off. Add a contact URL in <a href="/settings">Settings</a> to turn them on.</div>`;
+                } else box.innerHTML = '';
+            };
+            if (icao in photoCache) return show(photoCache[icao]);
+            fetch(`/api/photo/${encodeURIComponent(icao)}`).then(r => r.json())
+                .then(p => { photoCache[icao] = p; show(p); }).catch(() => show(null));
+        }
+
+        function setStatus(feeder, count) {
+            const el = document.getElementById('status');
+            const ok = feeder.ok;
+            el.innerHTML = `<span class="dot ${ok ? 'bg-success' : 'bg-danger'}"></span>
+                ${ok ? `${count} aircraft · updated ${esc((feeder.last_ok || '').slice(11))}`
+                     : `Feeder unreachable${feeder.last_ok ? ' since ' + esc(feeder.last_ok.slice(11)) : ''}`}`;
+            el.title = feeder.error || '';
+        }
+
+        function refresh() {
+            fetch('/api/live').then(r => r.json()).then(data => {
+                aircraft = Object.fromEntries(data.aircraft.map(a => [a.icao, a]));
+                setStatus(data.feeder, data.aircraft.length);
+                render();
+                if (firstFit) {
+                    const pts = data.aircraft.filter(a => a.lat !== null).map(a => [a.lat, a.lon]);
+                    if (pts.length) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 9 }); firstFit = false; }
+                }
+            }).catch(() => setStatus({ ok: false, error: 'App unreachable' }, 0));
+        }
+        showLabels.onchange = render;
+        showTrails.onchange = render;
+        refresh();
+        setInterval(refresh, POLL_MS);
+    </script>
+</body>
+
+</html>

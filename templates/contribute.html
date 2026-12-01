@@ -30,50 +30,7 @@
 </head>
 
 <body>
-    <nav class="navbar navbar-expand-lg bg-body-tertiary" data-bs-theme="dark">
-        <div class="container-fluid">
-            <a class="navbar-brand mb-0 h1" href="/">
-                <img src="/static/logo.png" alt="fr24" width="auto" height="24">
-            </a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse"
-                data-bs-target="#navbarSupportedContent" aria-controls="navbarSupportedContent" aria-expanded="false"
-                aria-label="Toggle navigation">
-                <span class="navbar-toggler-icon"></span>
-            </button>
-            <div class="collapse navbar-collapse" id="navbarSupportedContent">
-                <ul class="navbar-nav me-auto mb-2 mb-lg-0">
-                    <li class="nav-item">
-                        <a class="nav-link active" aria-current="page" href="#"><i class="bi bi-airplane-fill"
-                                style="padding-right: 5px;"></i>Unidentified</a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link" href="/history"><i class="bi bi-clock-history"
-                                style="padding-right: 5px;"></i>History</a>
-                    </li>
-                    <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown"
-                            aria-expanded="false">
-                            <i class="bi bi-search" style="padding-right: 5px;"></i>Search
-                        </a>
-                        <ul class="dropdown-menu">
-                            <li><a class="dropdown-item {% if mode == 'date' %}active{% endif %}" href="/search?mode=date"><i class="bi bi-calendar-week"
-                                        style="padding-right: 5px;"></i>By Date</a></li>
-                            <li><a class="dropdown-item {% if mode == 'custom' %}active{% endif %}" href="/search?mode=custom"><i class="bi bi-clipboard-data-fill"
-                                        style="padding-right: 5px;"></i>Custom Search</a></li>
-                            <li>
-                                <hr class="dropdown-divider">
-                            </li>
-                            <li><a class="dropdown-item" href="/export_data"><i class="bi bi-floppy2"
-                                        style="padding-right: 5px;"></i>Export Data</a></li>
-                        </ul>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link" href="/about"><i class="bi bi-h-square" style="padding-right: 5px;"></i>About</a>
-                    </li>
-                </ul>
-            </div>
-        </div>
-    </nav>
+    {% include '_nav.html' %}
     <br>
     <div class="container">
         <div class="row" id="flights-container">

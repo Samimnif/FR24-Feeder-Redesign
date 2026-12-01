@@ -1,0 +1,138 @@
+<!doctype html>
+<html>
+
+<head>
+    <title>Stats</title>
+    {% include '_head.html' %}
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <style>
+        .chart-box { position: relative; height: 260px; }
+        .chart-box.tall { height: 320px; }
+    </style>
+</head>
+
+<body>
+    {% include '_nav.html' %}
+    <div class="container py-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+            <div>
+                <h2 class="mb-0"><i class="bi bi-bar-chart-fill" style="padding-right: 8px;"></i>Stats</h2>
+                <div class="text-body-secondary">What your feeder has seen{% if ranges[rng] %} in the last {{ ranges[rng] }} days{% else %} since the first record{% endif %}.</div>
+            </div>
+            <div class="btn-group" role="group" aria-label="Time range">
+                {% for key, days in ranges.items() %}
+                <a class="btn btn-sm {% if key == rng %}btn-success{% else %}btn-outline-success{% endif %}" href="?range={{ key }}">{{ 'All time' if key == 'all' else key }}</a>
+                {% endfor %}
+            </div>
+        </div>
+
+        {% set t = st.totals %}
+        {% if not t.aircraft %}
+        <div class="alert alert-info">No history in this range yet. Leave the app running and check back.</div>
+        {% else %}
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-lg"><div class="stat-tile"><div class="label">Unique aircraft</div><div class="value">{{ '{:,}'.format(t.aircraft) }}</div></div></div>
+            <div class="col-6 col-lg"><div class="stat-tile"><div class="label">Flights</div><div class="value">{{ '{:,}'.format(t.flights) }}</div><div class="sub">aircraft + callsign per day</div></div></div>
+            <div class="col-6 col-lg"><div class="stat-tile"><div class="label">Avg per day</div><div class="value">{{ t.avg_per_day }}</div><div class="sub">unique aircraft, over {{ t.days }} day{{ 's' if t.days != 1 }}</div></div></div>
+            <div class="col-6 col-lg"><div class="stat-tile"><div class="label">Busiest day</div><div class="value">{{ t.busiest_day[1] }}</div><div class="sub">{{ t.busiest_day[0] }}</div></div></div>
+            <div class="col-12 col-lg"><div class="stat-tile"><div class="label">Hours tracked</div><div class="value">{{ '{:,}'.format((t.minutes / 60)|round|int) }}</div><div class="sub">aircraft-hours</div></div></div>
+        </div>
+
+        <div class="row g-4 mb-4">
+            <div class="col-lg-7">
+                <h6>Unique aircraft per day</h6>
+                <div class="chart-box"><canvas id="perDay" role="img" aria-label="Unique aircraft per day"></canvas></div>
+            </div>
+            <div class="col-lg-5">
+                <h6>Busiest hours <span class="text-body-secondary fw-normal small">· average unique aircraft per hour</span></h6>
+                <div class="chart-box"><canvas id="hours" role="img" aria-label="Average aircraft per hour of day"></canvas></div>
+            </div>
+        </div>
+
+        <div class="row g-4 mb-4">
+            <div class="col-lg-6">
+                <h6>Top airlines <span class="text-body-secondary fw-normal small">· unique aircraft</span></h6>
+                <div class="chart-box tall"><canvas id="airlines" role="img" aria-label="Top airlines"></canvas></div>
+            </div>
+            <div class="col-lg-6">
+                <h6>Top types <span class="text-body-secondary fw-normal small">· unique aircraft</span></h6>
+                <div class="chart-box tall"><canvas id="types" role="img" aria-label="Top aircraft types"></canvas></div>
+            </div>
+        </div>
+
+        <div class="row g-4 mb-5">
+            <div class="col-lg-5">
+                <h6>Top routes</h6>
+                {% if st.routes %}
+                <table class="table table-sm table-hover small">
+                    <thead><tr><th>From</th><th></th><th>To</th><th class="text-end">Flights</th></tr></thead>
+                    <tbody>
+                        {% for f, to, n in st.routes %}
+                        <tr><td><b>{{ f }}</b></td><td class="text-body-secondary"><i class="bi bi-arrow-right"></i></td><td><b>{{ to }}</b></td><td class="text-end">{{ n }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}<p class="small text-body-secondary">Your feeder hasn't reported any origin or destination airports.</p>{% endif %}
+            </div>
+            <div class="col-lg-3">
+                <h6>Airports</h6>
+                {% if st.airports %}
+                <table class="table table-sm table-hover small">
+                    <thead><tr><th>Airport</th><th class="text-end">Flights</th></tr></thead>
+                    <tbody>{% for apt, n in st.airports %}<tr><td><b>{{ apt }}</b></td><td class="text-end">{{ n }}</td></tr>{% endfor %}</tbody>
+                </table>
+                {% else %}<p class="small text-body-secondary">No airport data yet.</p>{% endif %}
+            </div>
+            <div class="col-lg-4">
+                <h6>Countries of registration</h6>
+                <table class="table table-sm table-hover small">
+                    <thead><tr><th>Country</th><th class="text-end">Aircraft</th></tr></thead>
+                    <tbody>{% for cc, name, n in st.countries %}
+                        <tr><td><img class="flag" src="/static/flags/4x3/{{ cc }}.svg" alt=""> {{ name }}</td><td class="text-end">{{ n }}</td></tr>
+                    {% endfor %}</tbody>
+                </table>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    {% if t.aircraft %}
+    <script>
+        const ST = {{ st|tojson }};
+        // Single-series charts: one hue, no legend (the heading names the series)
+        const COLOR = '#588157';
+        const GRID = 'rgba(0,0,0,.06)';
+        const base = (extra = {}) => ({
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            ...extra
+        });
+        const bar = { backgroundColor: COLOR, hoverBackgroundColor: '#3a5a40', borderRadius: 4, borderSkipped: 'start', maxBarThickness: 28 };
+
+        new Chart(document.getElementById('perDay'), {
+            type: 'bar',
+            data: { labels: ST.per_day.map(r => r[0]), datasets: [{ label: 'Unique aircraft', data: ST.per_day.map(r => r[1]), ...bar }] },
+            options: base({ scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 10, autoSkip: true } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: GRID } } } })
+        });
+
+        new Chart(document.getElementById('hours'), {
+            type: 'bar',
+            data: { labels: [...Array(24).keys()].map(h => String(h).padStart(2, '0')), datasets: [{ label: 'Avg aircraft', data: ST.hours, ...bar }] },
+            options: base({
+                plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `${i[0].label}:00 – ${i[0].label}:59`, label: i => `${i.raw} aircraft on average` } } },
+                scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grid: { color: GRID } } }
+            })
+        });
+
+        const hbar = (id, labels, values, label) => new Chart(document.getElementById(id), {
+            type: 'bar',
+            data: { labels, datasets: [{ label, data: values, ...bar, borderSkipped: 'start' }] },
+            options: base({ indexAxis: 'y', scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: GRID } }, y: { grid: { display: false } } } })
+        });
+        hbar('airlines', ST.airlines.map(r => r[0]), ST.airlines.map(r => r[1]), 'Aircraft');
+        hbar('types', ST.types.map(r => r[1] ? `${r[0]} · ${r[1]}` : r[0]), ST.types.map(r => r[2]), 'Aircraft');
+    </script>
+    {% endif %}
+</body>
+
+</html>
