@@ -1,0 +1,7 @@
+{# Airline logo via the cached /logo route; falls back to the code as a badge when no logo exists. #}
+{% macro airline_logo(code, height=20, square=False, label=True) -%}
+{%- if code -%}
+<img src="/logo/{{ code }}{% if square %}?sq=1{% endif %}" alt="{{ code }}" title="{{ code }}" height="{{ height }}" style="width:auto"
+     onerror="this.outerHTML='{% if label %}<span class=&quot;badge text-bg-light border&quot;>{{ code }}</span>{% endif %}'">
+{%- endif -%}
+{%- endmacro %}

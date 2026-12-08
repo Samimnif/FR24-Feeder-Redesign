@@ -194,7 +194,7 @@
             panel.innerHTML = `
                 <div class="d-flex justify-content-between align-items-start mb-2">
                   <div>
-                    <h5 class="mb-0">${a.airline ? `<img src="https://images.planefinder.net/api/logo-square/${esc(a.airline)}/h/30" height="24" alt=""> ` : '<i class="bi bi-airplane"></i> '}${esc(a.callsign || 'No callsign')}</h5>
+                    <h5 class="mb-0">${a.airline ? `<img src="/logo/${esc(a.airline)}?sq=1" height="24" alt="" onerror="this.remove()"> ` : '<i class="bi bi-airplane"></i> '}${esc(a.callsign || 'No callsign')}</h5>
                     <div class="text-body-secondary">${esc(a.reg)} ${a.cc ? `<img class="flag" src="/static/flags/4x3/${esc(a.cc)}.svg" alt=""> ${esc(a.country)}` : ''}</div>
                   </div>
                   <button class="btn btn-sm btn-outline-secondary" id="closePanel" aria-label="Close"><i class="bi bi-x-lg"></i></button>

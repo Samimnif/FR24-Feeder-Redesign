@@ -6,10 +6,11 @@
     {% include '_head.html' %}
 </head>
 
+{% from '_macros.html' import airline_logo %}
 {% macro first_chip(f) -%}
 <a class="first-chip" href="/aircraft/{{ f.icao24 }}">
     {% if f.kind == 'model' %}<i class="bi bi-airplane"></i> {{ f.value }}{% if f.label %} <span class="text-body-secondary">{{ f.label }}</span>{% endif %}
-    {% elif f.kind == 'airline' %}<img src="https://images.planefinder.net/api/logo-square/{{ f.value }}/h/30" alt="" height="16"> {{ f.value }}
+    {% elif f.kind == 'airline' %}{{ airline_logo(f.value, 16, True, False) }} {{ f.value }}
     {% else %}<img class="flag" src="/static/flags/4x3/{{ f.value }}.svg" alt=""> {{ f.label or f.value|upper }}{% endif %}
 </a>
 {%- endmacro %}
@@ -126,7 +127,7 @@
                     <thead><tr><th>Airline</th><th>Example callsign</th><th class="text-end">Aircraft</th><th>First seen</th></tr></thead>
                     <tbody>
                         {% for a in col.airlines %}
-                        <tr><td><img src="https://images.planefinder.net/api/logo-square/{{ a.airline }}/h/30" alt="" height="18">
+                        <tr><td>{{ airline_logo(a.airline, 18, True, False) }}
                                 <a href="/search?mode=custom&airline={{ a.airline }}&go=1">{{ a.airline }}</a></td>
                             <td>{{ a.callsign }}</td><td class="text-end">{{ a.count }}</td><td class="text-body-secondary">{{ a.first }}</td></tr>
                         {% endfor %}

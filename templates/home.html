@@ -74,7 +74,7 @@
                                     <!--<img src="/static/airplane-engines.svg" class="img-fluid rounded-start" alt="...">-->
                                     <h5 class="card-header">
                                         <div class="row">
-                                            <div class="col"><b>${flight[17] === '' ? '<i class="bi bi-airplane" width="auto" height="30"></i>' : `<img src="https://images.planefinder.net/api/logo-square/${flight[17]}/h/30" alt="" width="auto" height="30"><!--<img src="https://www.flightaware.com/images/airline_logos/90p/${flight[17]}.png" alt="" width="auto" height="30">-->`} ${flight[16] === '' ? 'N/A' : flight[16]}</b></div>
+                                            <div class="col"><b>${flight[17] === '' ? '<i class="bi bi-airplane" width="auto" height="30"></i>' : `<img src="/logo/${flight[17]}?sq=1" alt="" width="auto" height="30" onerror="this.outerHTML='<i class=&quot;bi bi-airplane&quot;></i>'">`} ${flight[16] === '' ? 'N/A' : flight[16]}</b></div>
                                             <div class="col">${flight[18] || ''} ${flight[21] ? `<img src="/static/flags/4x3/${flight[21]}.svg" alt="flag" width="auto" height="15">` : ''}</div>
                                             <!--<div class="col-3">--><!--</div>-->
                                         </div>
@@ -135,6 +135,7 @@
 
 </head>
 
+{% from '_macros.html' import airline_logo %}
 <body>
     {% include '_nav.html' %}
     <br>
@@ -150,7 +151,7 @@
                 {% for f in today.firsts %}
                 <a class="first-chip" href="/aircraft/{{ f.icao24 }}">
                     {% if f.kind == 'model' %}<i class="bi bi-airplane"></i> First {{ f.value }}{% if f.label %} <span class="text-body-secondary">{{ f.label }}</span>{% endif %}
-                    {% elif f.kind == 'airline' %}<img src="https://images.planefinder.net/api/logo-square/{{ f.value }}/h/30" alt="" height="16"> First {{ f.value }}
+                    {% elif f.kind == 'airline' %}{{ airline_logo(f.value, 16, True, False) }} First {{ f.value }}
                     {% else %}<img class="flag" src="/static/flags/4x3/{{ f.value }}.svg" alt=""> First from {{ f.label or f.value|upper }}{% endif %}
                 </a>
                 {% endfor %}

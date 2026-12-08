@@ -105,9 +105,20 @@ def num(v):
         return None
 
 
+# Callsign prefixes whose logo/airline is filed under a different ICAO code
+AIRLINE_ALIASES = {'PTR': 'POE'}
+
+
+def airline_code(callsign):
+    """Airline ICAO code from an airline-style callsign (ACA123 -> ACA), '' for registrations (N123AB)."""
+    cs = str(callsign or '').strip().upper()
+    if not AIRLINE_RE.match(cs):
+        return ''
+    return AIRLINE_ALIASES.get(cs[:3], cs[:3])
+
+
 def airline_of(d):
-    cs = s(d, 16).upper()
-    return cs[:3] if AIRLINE_RE.match(cs) else ''
+    return airline_code(s(d, 16))
 
 
 def position(d):
@@ -485,6 +496,47 @@ def photo(icao):
         c.execute("INSERT OR REPLACE INTO photos (icao24, fetched, data) VALUES (?, ?, ?)",
                   (icao.lower(), datetime.now().isoformat(), json.dumps(out)))
     return out
+
+
+LOGO_DIR = os.path.join(os.path.dirname(DATABASE) or '.', 'logos')
+LOGO_MISS_DAYS = 7          # retry codes with no logo after this long
+LOGO_CODE_RE = re.compile(r'^[A-Z0-9]{2,3}$')
+_LOGO_SOURCES = {
+    # first source that has the logo wins
+    False: ("https://images.planefinder.net/api/logo/{c}/h/30",
+            "https://www.flightaware.com/images/airline_logos/90p/{c}.png"),
+    True: ("https://images.planefinder.net/api/logo-square/{c}/h/30",
+           "https://www.flightaware.com/images/airline_logos/90p/{c}.png"),
+}
+
+
+def airline_logo(code, square=False):
+    """(bytes, mimetype) for an airline logo, cached on disk; None if no source has one."""
+    code = (code or '').strip().upper()
+    if not LOGO_CODE_RE.match(code):
+        return None
+    os.makedirs(LOGO_DIR, exist_ok=True)
+    base = os.path.join(LOGO_DIR, f"{code}{'_sq' if square else ''}")
+    if os.path.exists(base + '.png'):
+        with open(base + '.png', 'rb') as fh:
+            return fh.read(), 'image/png'
+    miss = base + '.none'
+    if os.path.exists(miss) and datetime.now().timestamp() - os.path.getmtime(miss) < LOGO_MISS_DAYS * 86400:
+        return None
+    for url in _LOGO_SOURCES[square]:
+        try:
+            req = urllib.request.Request(url.format(c=code), headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=6) as r:
+                body = r.read()
+            if body and r.headers.get_content_type().startswith('image/'):
+                with open(base + '.png', 'wb') as fh:
+                    fh.write(body)
+                return body, 'image/png'
+        except Exception:
+            continue
+    with open(miss, 'w'):
+        pass
+    return None
 
 
 # ---------------------------------------------------------------- page queries

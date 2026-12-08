@@ -21,6 +21,7 @@
     </style>
 </head>
 
+{% from '_macros.html' import airline_logo %}
 <body>
     {% include '_nav.html' %}
     <div class="container py-4">
@@ -28,7 +29,7 @@
             <div class="col-md-8">
                 <div class="text-body-secondary small mb-1"><a href="/logbook">Logbook</a> / Aircraft</div>
                 <h2 class="mb-1">
-                    {% if i.airline %}<img src="https://images.planefinder.net/api/logo-square/{{ i.airline }}/h/30" alt="" height="32">{% endif %}
+                    {% if i.airline %}{{ airline_logo(i.airline, 32, True, False) }}{% endif %}
                     {{ reg or a.icao|upper }}
                     {% if live %}<span class="badge text-bg-success fs-6 align-middle"><i class="bi bi-broadcast"></i> Live now</span>{% endif %}
                 </h2>

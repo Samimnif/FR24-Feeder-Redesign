@@ -31,6 +31,7 @@
     </style>
 </head>
 
+{% from '_macros.html' import airline_logo %}
 <body>
     {% include '_nav.html' %}
     <br>
@@ -230,10 +231,7 @@
                         <th scope="row" class="mono">{{ plane.icao24 }}</th>
                         <td>{{ d[16] if d[16] else '—' }}</td>
                         <td>
-                            {% if d[17] and d[17] != 'POE' %}
-                            <img src="https://images.planefinder.net/api/logo/{{ d[17] }}/h/30" alt="{{ d[17] }}"
-                                 width="auto" height="20" onerror="this.replaceWith(document.createTextNode('{{ d[17] }}'))">
-                            {% endif %}
+                            {{ airline_logo(d[17]) }}
                         </td>
                         <td>{{ d[18] }}</td>
                         <td>

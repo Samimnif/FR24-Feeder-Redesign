@@ -52,33 +52,6 @@ def save_to_database(timestamp, flights):
             "INSERT OR REPLACE INTO plane_history (timestamp, icao24, data) VALUES (?, ?, ?)", rows)
 
 
-def get_planes_last_hour():
-    end_time = datetime.now()
-    start_time = end_time - timedelta(hours=1)
-
-    with sqlite3.connect(DATABASE) as connection:
-        cursor = connection.cursor()
-
-        # Retrieve distinct planes within the last hour with first and last timestamps
-        cursor.execute("""
-                       SELECT icao24, MIN(timestamp) as first_appeared, MAX(timestamp) as last_appeared, data
-                       FROM plane_history
-                       WHERE timestamp BETWEEN ? AND ?
-                       GROUP BY icao24
-                       ORDER BY first_appeared DESC
-                       """, (start_time.strftime("%Y-%m-%d %H:%M:%S"), end_time.strftime("%Y-%m-%d %H:%M:%S")))
-
-        planes_last_hour = cursor.fetchall()
-
-    # Transform the data if needed (e.g., converting JSON strings back to dictionaries)
-    transformed_planes = [
-        {'icao24': row[0], 'first_appeared': row[1], 'last_appeared': row[2], 'data': json.loads(row[3])}
-        for row in planes_last_hour
-    ]
-
-    return transformed_planes
-
-
 def get_planes_all():
     end_time = datetime.now()
     start_time = end_time - timedelta(hours=1)
@@ -223,9 +196,7 @@ def get_data():
         live.failed(datetime.now(), e)
         return None
     for i in data:
-        callsign = str(data[i][16] or '') if len(data[i]) > 16 else ''
-        # Airline ICAO code only for airline-style callsigns (ACA123), not registrations (N123AB)
-        airline = 'POE' if callsign[0:3] == 'PTR' else (callsign[0:3] if logbook.AIRLINE_RE.match(callsign) else '')
+        airline = logbook.airline_of(data[i])
         reg = model = desc = alpha = country = ''
         info = aircraft_lookup.lookup(i)
         if info is not None:
@@ -260,10 +231,62 @@ def flights():
     return {k: v + list(book.seen_info(k)) for k, v in flightData.items()}
 
 
+HISTORY_WINDOWS = {'15m': 15, '1h': 60, '3h': 180, '6h': 360, '24h': 1440}
+
+
+def get_history(minutes):
+    """One entry per aircraft seen in the last `minutes`.
+    Info comes from the latest row that has a callsign (falling back to the latest row),
+    so a plane that dropped its callsign at the edge of range still shows its airline."""
+    now = datetime.now()
+    since = (now - timedelta(minutes=minutes)).strftime(logbook.TS_FMT)
+    with sqlite3.connect(DATABASE) as c:
+        # A lone MAX() makes SQLite take the bare `data` column from that same row.
+        rows = c.execute("""
+            WITH w AS (SELECT * FROM plane_history WHERE timestamp >= ?),
+            agg AS (SELECT icao24, MIN(timestamp) AS first, MAX(timestamp) AS last, COUNT(*) AS n,
+                           MAX(CAST(json_extract(data, '$[4]') AS INTEGER)) AS max_alt
+                    FROM w GROUP BY icao24),
+            latest AS (SELECT icao24, MAX(timestamp), data FROM w GROUP BY icao24),
+            named AS (SELECT icao24, MAX(timestamp), data FROM w
+                      WHERE COALESCE(json_extract(data, '$[16]'), '') <> '' GROUP BY icao24)
+            SELECT agg.icao24, agg.first, agg.last, agg.n, agg.max_alt, COALESCE(named.data, latest.data)
+            FROM agg JOIN latest USING (icao24) LEFT JOIN named USING (icao24)
+            ORDER BY agg.last DESC, agg.first DESC
+        """, (since,)).fetchall()
+    live_now = {str(d[0]).upper() for d in flightData.values() if d} | {k.upper() for k in flightData}
+    planes = []
+    for icao, first, last, n, max_alt, data in rows:
+        d = json.loads(data)
+        t_first, t_last = logbook.parse_ts(first), logbook.parse_ts(last)
+        planes.append({
+            'icao24': icao, 'first': t_first, 'last': t_last, 'minutes': n,
+            'duration': int((t_last - t_first).total_seconds() // 60) + 1,
+            'ago': int((now - t_last).total_seconds() // 60),
+            'live': str(icao).upper() in live_now,
+            'callsign': logbook.s(d, 16), 'airline': logbook.airline_of(d),
+            'reg': logbook.s(d, 18), 'model': logbook.s(d, 19), 'type': logbook.s(d, 20),
+            'cc': logbook.s(d, 21), 'country': logbook.s(d, 22),
+            'route': ' → '.join(x for x in (logbook.s(d, 11), logbook.s(d, 12)) if x),
+            'max_alt': max_alt or 0,
+        })
+    return planes
+
+
 @app.route('/history')
 def history():
-    return render_template('history.html', planes=get_planes_last_hour())
-    # return jsonify(get_planes_last_hour())
+    window = request.args.get('window', '1h')
+    if window not in HISTORY_WINDOWS:
+        window = '1h'
+    planes = get_history(HISTORY_WINDOWS[window])
+    summary = {
+        'aircraft': len(planes),
+        'live': sum(p['live'] for p in planes),
+        'airlines': len({p['airline'] for p in planes if p['airline']}),
+        'countries': len({p['cc'] for p in planes if p['cc']}),
+    }
+    return render_template('history.html', planes=planes, window=window,
+                           windows=list(HISTORY_WINDOWS), summary=summary)
 
 
 # ---------------------------------------------------------------- Search
@@ -438,7 +461,9 @@ def unidentified():
         model = request.form.get('model')
         aircraft_type = request.form.get('type')
 
-        if icao and registration and model and aircraft_type:
+        placeholders = {'', '-', 'NA', 'N/A', 'NO', 'NONE', 'NULL', 'UNKNOWN'}
+        fields = [icao, registration, model, aircraft_type]
+        if all(f and f.strip().upper() not in placeholders for f in fields):
             with open('db/contributions.csv', 'a+', newline='') as csvfile:
                 fieldnames = ['ICAO', 'Registration', 'Model', 'Aircraft Type']
                 writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
@@ -553,6 +578,15 @@ def api_live():
 @app.route('/api/photo/<icao>')
 def api_photo(icao):
     return jsonify(logbook.photo(icao))
+
+
+@app.route('/logo/<code>')
+def airline_logo(code):
+    logo = logbook.airline_logo(code, square=request.args.get('sq') == '1')
+    if logo is None:
+        return Response(status=404, headers={'Cache-Control': 'public, max-age=86400'})
+    body, mime = logo
+    return Response(body, mimetype=mime, headers={'Cache-Control': 'public, max-age=604800'})
 
 
 @app.route('/aircraft/<icao>')

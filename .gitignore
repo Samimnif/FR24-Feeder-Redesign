@@ -2,3 +2,4 @@
 ./db/aircraft.db
 ./db/missing-plane-data.json
 __pycache__/
+db/logos/

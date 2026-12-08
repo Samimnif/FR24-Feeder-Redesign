@@ -1,89 +1,190 @@
+<!doctype html>
 <html>
 
 <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"
-        integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"
-        integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL"
-        crossorigin="anonymous"></script>
+    <title>History</title>
+    {% include '_head.html' %}
     <style>
-        /* Define the spinning animation */
-        @keyframes spin {
-            0% {
-                transform: rotate(0deg);
-            }
-
-            100% {
-                transform: rotate(-360deg);
-            }
-        }
-
-        /* Apply the spinning animation to the icon */
-        .spinning-icon {
-            animation: spin 2s linear infinite;
-            /* Adjust duration as needed */
-        }
+        .hist-table td, .hist-table th { vertical-align: middle; white-space: nowrap; }
+        .hist-table th.sortable { cursor: pointer; user-select: none; }
+        .hist-table th.sortable::after { content: '\F282'; font-family: bootstrap-icons; font-size: .7rem; opacity: .35; margin-left: .3rem; }
+        .hist-table th.sort-asc::after { content: '\F286'; opacity: 1; }
+        .hist-table th.sort-desc::after { content: '\F282'; opacity: 1; }
+        .logo-slot { width: 130px; display: inline-flex; align-items: center; overflow: hidden; }
+        .logo-slot img { max-width: 130px; object-fit: contain; object-position: left; }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .live-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--bs-success);
+            box-shadow: 0 0 0 0 rgba(25, 135, 84, .6); animation: pulse 2s infinite; margin-right: .35rem; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(25,135,84,.6); } 70% { box-shadow: 0 0 0 .4rem rgba(25,135,84,0); } 100% { box-shadow: 0 0 0 0 rgba(25,135,84,0); } }
+        .bar { height: 4px; border-radius: 2px; background: var(--bs-success-bg-subtle); min-width: 4px; }
+        .bar > span { display: block; height: 100%; border-radius: 2px; background: var(--bs-success); }
     </style>
 </head>
 
+{% from '_macros.html' import airline_logo %}
 <body>
     {% include '_nav.html' %}
-    <br>
-    <div class="container">
-        <div class="row" id="flights-container">
-            <table class="table table-hover table-striped caption-top">
-                <caption><i class="bi bi-clock-history" style="padding-right: 5px;"></i>Last Hour History</caption>
+    <div class="container py-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-end mb-3 gap-2">
+            <div>
+                <h2 class="mb-0"><i class="bi bi-clock-history" style="padding-right: 8px;"></i>History</h2>
+                <div class="text-body-secondary">Every aircraft your feeder picked up in the last
+                    {{ {'15m': '15 minutes', '1h': 'hour', '3h': '3 hours', '6h': '6 hours', '24h': '24 hours'}[window] }}.</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Time window">
+                    {% for w in windows %}
+                    <a class="btn {{ 'btn-success' if w == window else 'btn-outline-success' }}" href="?window={{ w }}">{{ w }}</a>
+                    {% endfor %}
+                </div>
+                <div class="form-check form-switch mb-0 ms-2">
+                    <input class="form-check-input" type="checkbox" id="autorefresh">
+                    <label class="form-check-label small" for="autorefresh">Auto-refresh</label>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-2 mb-3">
+            <div class="col-6 col-md-3"><div class="stat-tile"><div class="label">Aircraft</div><div class="value">{{ '{:,}'.format(summary.aircraft) }}</div></div></div>
+            <div class="col-6 col-md-3"><div class="stat-tile"><div class="label">In range now</div><div class="value">{{ summary.live }}</div></div></div>
+            <div class="col-6 col-md-3"><div class="stat-tile"><div class="label">Airlines</div><div class="value">{{ summary.airlines }}</div></div></div>
+            <div class="col-6 col-md-3"><div class="stat-tile"><div class="label">Countries</div><div class="value">{{ summary.countries }}</div></div></div>
+        </div>
+
+        {% if planes %}
+        <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+            <div class="input-group input-group-sm" style="max-width: 360px;">
+                <span class="input-group-text"><i class="bi bi-funnel"></i></span>
+                <input type="search" class="form-control" id="filter" placeholder="Filter: callsign, reg, airline, model, country…" aria-label="Filter rows">
+            </div>
+            <div class="form-check mb-0">
+                <input class="form-check-input" type="checkbox" id="liveOnly">
+                <label class="form-check-label small" for="liveOnly">In range now only</label>
+            </div>
+            <span class="small text-body-secondary ms-auto" id="count">{{ planes|length }} aircraft</span>
+        </div>
+
+        {% set max_dur = planes|map(attribute='duration')|max %}
+        <div class="table-responsive">
+            <table class="table table-hover table-striped hist-table" id="hist">
                 <thead>
                     <tr class="table-dark">
-                        <th scope="col">ICAO</th>
-                        <th scope="col">First Appeared</th>
-                        <th scope="col">Last Appeared</th>
-                        <th scope="col">Call Sign</th>
-                        <th scope="col">Airline Logo</th>
-                        <th scope="col">Registration</th>
-                        <th scope="col">Country</th>
+                        <th class="sortable" data-type="text">Flight</th>
+                        <th class="sortable" data-type="text">Registration</th>
+                        <th class="sortable" data-type="text">Aircraft</th>
+                        <th class="sortable" data-type="text">Route</th>
+                        <th class="sortable" data-type="text">Country</th>
+                        <th class="sortable text-end" data-type="num">Max alt</th>
+                        <th class="sortable" data-type="num">First seen</th>
+                        <th class="sortable sort-asc" data-type="num">Last seen</th>
+                        <th class="sortable" data-type="num">Time in range</th>
                     </tr>
                 </thead>
                 <tbody>
-                    {% for plane in planes %}
-                    <tr>
-                        <th scope="row">{{ plane.icao24 }}</th>
-                        <td>{{ plane.first_appeared }}</td>
-                        <td>{{ plane.last_appeared }}</td>
-                        <td>{{ plane.data[16] }}</td>
-                        <td>
-                            {% if plane.data[17]|striptags|trim == "" %}
-                            <!-- Do nothing if the condition is true -->
-                            {% else %}
-                            <img src="https://images.planefinder.net/api/logo/{{ plane.data[17] }}/h/30"
-                                alt="{{ plane.data[17] }} -Logo" width="auto" height="20">
+                    {% for p in planes %}
+                    <tr data-live="{{ 1 if p.live else 0 }}"
+                        data-search="{{ [p.icao24, p.callsign, p.airline, p.reg, p.model, p.type, p.country, p.route]|join(' ')|lower }}">
+                        <td data-v="{{ p.callsign or p.icao24 }}">
+                            <a href="/aircraft/{{ p.icao24|lower }}" class="text-decoration-none d-inline-flex align-items-center gap-2">
+                                <span class="logo-slot">{% if p.airline %}{{ airline_logo(p.airline, 20) }}{% else %}<i class="bi bi-airplane text-body-secondary"></i>{% endif %}</span>
+                                <span>
+                                    <span class="fw-semibold">{{ p.callsign or '—' }}</span>
+                                    <span class="mono small text-body-secondary d-block">{{ p.icao24|lower }}</span>
+                                </span>
+                            </a>
                         </td>
-                        {% endif %}
-                        <td>{{ plane.data[18] }}</td>
-                        <td>
-                            {% if plane.data[21]|striptags|trim == "" %}
-                            <!-- Do nothing if the condition is true -->
-                            {% else %}
-                            <img src="/static/flags/4x3/{{ plane.data[21] }}.svg" alt="{{ plane.data[21] }} flag"
-                                width="auto" height="25">
-                            {% endif %}
+                        <td data-v="{{ p.reg }}">
+                            {% if p.reg %}<a class="text-decoration-none" target="_blank" title="FR24 aircraft page"
+                               href="https://www.flightradar24.com/data/aircraft/{{ p.reg|lower }}">{{ p.reg }}</a>{% else %}<span class="text-body-secondary">—</span>{% endif %}
+                        </td>
+                        <td data-v="{{ p.model }}">
+                            {% if p.model %}<span class="badge text-bg-secondary">{{ p.model }}</span>{% endif %}
+                            {% if p.type %}<span class="badge text-bg-success">{{ p.type }}</span>{% endif %}
+                        </td>
+                        <td data-v="{{ p.route }}" class="small">{{ p.route or '' }}</td>
+                        <td data-v="{{ p.country }}">
+                            {% if p.cc %}<img class="flag" src="/static/flags/4x3/{{ p.cc }}.svg" alt=""> <span class="small">{{ p.country }}</span>{% endif %}
+                        </td>
+                        <td data-v="{{ p.max_alt }}" class="text-end small">{{ '{:,}'.format(p.max_alt) ~ ' ft' if p.max_alt else '—' }}</td>
+                        <td data-v="{{ p.first.timestamp()|int }}" class="small" title="{{ p.first }}">{{ p.first.strftime('%H:%M') }}</td>
+                        <td data-v="{{ -p.last.timestamp()|int }}" class="small" title="{{ p.last }}">
+                            {% if p.live %}<span class="live-dot"></span><span class="text-success fw-semibold">Now</span>
+                            {% elif p.ago < 1 %}just now
+                            {% elif p.ago < 60 %}{{ p.ago }} min ago
+                            {% else %}{{ p.last.strftime('%H:%M') }}{% endif %}
+                        </td>
+                        <td data-v="{{ p.duration }}" style="min-width: 110px;">
+                            <div class="small">{{ p.duration }} min</div>
+                            <div class="bar"><span style="width: {{ (100 * p.duration / max_dur)|round|int }}%"></span></div>
                         </td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        <p class="text-body-secondary small text-center d-none" id="noMatch">No aircraft match the filter.</p>
+        {% else %}
+        <div class="text-center text-body-secondary py-5">
+            <i class="bi bi-cloud-slash" style="font-size: 64px;"></i>
+            <p class="mt-2 mb-0">Nothing picked up in this window. Try a longer one, or check the feeder is running.</p>
+        </div>
+        {% endif %}
     </div>
-    <br><br>
-</body>
-<script>
-    var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'))
-    var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
-        return new bootstrap.Tooltip(tooltipTriggerEl)
-    })
 
-</script>
+    <script>
+        document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(el => new bootstrap.Tooltip(el));
+
+        const table = document.getElementById('hist');
+        const filter = document.getElementById('filter');
+        const liveOnly = document.getElementById('liveOnly');
+
+        function applyFilter() {
+            if (!table) return;
+            const q = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+            let shown = 0;
+            table.tBodies[0].querySelectorAll('tr').forEach(tr => {
+                const ok = (!liveOnly.checked || tr.dataset.live === '1') && q.every(t => tr.dataset.search.includes(t));
+                tr.classList.toggle('d-none', !ok);
+                shown += ok;
+            });
+            document.getElementById('count').textContent = `${shown} aircraft`;
+            document.getElementById('noMatch').classList.toggle('d-none', shown > 0);
+            sessionStorage.setItem('histFilter', filter.value);
+            sessionStorage.setItem('histLive', liveOnly.checked ? '1' : '');
+        }
+
+        if (table) {
+            filter.value = sessionStorage.getItem('histFilter') || '';
+            liveOnly.checked = !!sessionStorage.getItem('histLive');
+            filter.addEventListener('input', applyFilter);
+            liveOnly.addEventListener('change', applyFilter);
+            applyFilter();
+
+            // Click a header to sort; click again to reverse
+            table.querySelectorAll('th.sortable').forEach((th, col) => th.addEventListener('click', () => {
+                const asc = !th.classList.contains('sort-asc');
+                table.querySelectorAll('th.sortable').forEach(h => h.classList.remove('sort-asc', 'sort-desc'));
+                th.classList.add(asc ? 'sort-asc' : 'sort-desc');
+                const num = th.dataset.type === 'num';
+                const rows = [...table.tBodies[0].rows];
+                rows.sort((a, b) => {
+                    let x = a.cells[col].dataset.v, y = b.cells[col].dataset.v;
+                    if (num) { x = +x; y = +y; } else { x = x.toLowerCase(); y = y.toLowerCase(); }
+                    if (!num && (!x || !y)) return !x - !y;  // blanks last
+                    return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1);
+                });
+                rows.forEach(r => table.tBodies[0].appendChild(r));
+            }));
+        }
+
+        // Auto-refresh every 60 s, remembered across reloads
+        const auto = document.getElementById('autorefresh');
+        auto.checked = localStorage.getItem('histAuto') === '1';
+        let timer = null;
+        const arm = () => { clearInterval(timer); if (auto.checked) timer = setInterval(() => location.reload(), 60000); };
+        auto.addEventListener('change', () => { localStorage.setItem('histAuto', auto.checked ? '1' : ''); arm(); });
+        arm();
+    </script>
+</body>
 
 </html>

@@ -28,6 +28,7 @@
     </style>
 </head>
 
+{% from '_macros.html' import airline_logo %}
 <body>
     {% include '_nav.html' %}
     <br>
@@ -66,13 +67,8 @@
                         <td>{{ plane.last_appeared }}</td>
                         <td>{{ plane.data[16] }}</td>
                         <td>
-                            {% if plane.data[17]|striptags|trim == "" %}
-                            <!-- Do nothing if the condition is true -->
-                            {% else %}
-                            <img src="https://images.planefinder.net/api/logo/{{ plane.data[17] }}/h/30"
-                                alt="{{ plane.data[17] }} -Logo" width="auto" height="20">
+                            {{ airline_logo(plane.data[17]) }}
                         </td>
-                        {% endif %}
                         <td>{{ plane.data[18] }}</td>
                         <td>
                             {% if plane.data[21]|striptags|trim == "" %}
